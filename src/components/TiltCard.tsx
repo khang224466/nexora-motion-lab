@@ -1,5 +1,6 @@
 import React, { useRef, useState, MouseEvent } from 'react';
-import { motion, useMotionValue, useReducedMotion, useSpring, useTransform } from 'motion/react';
+import { motion, useMotionValue, useSpring, useTransform } from 'motion/react';
+import { useMotionReduced } from '../motion';
 
 interface TiltCardProps {
   children: React.ReactNode;
@@ -19,7 +20,7 @@ export const TiltCard: React.FC<TiltCardProps> = ({
   cursorText,
 }) => {
   const ref = useRef<HTMLDivElement>(null);
-  const reduce = useReducedMotion();
+  const reduce = useMotionReduced();
   const [isHovered, setIsHovered] = useState(false);
   const [spotlightPos, setSpotlightPos] = useState({ x: 50, y: 50 });
 

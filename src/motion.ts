@@ -1,3 +1,4 @@
+import { useReducedMotion } from 'motion/react';
 import type { Transition } from 'motion/react';
 
 /**
@@ -75,3 +76,22 @@ export const listItem = {
   hidden: { opacity: 0, y: 14 },
   show: { opacity: 1, y: 0, transition: t.view },
 };
+
+/**
+ * `?motion=1` trên URL: bật chuyển động kể cả khi hệ điều hành đang bật
+ * "giảm chuyển động". Không có tham số thì vẫn theo OS như mặc định.
+ */
+export const motionForced = (() => {
+  if (typeof window === 'undefined') return false;
+  const value = new URLSearchParams(window.location.search).get('motion');
+  return value === '1' || value === 'on' || value === 'true';
+})();
+
+/** Chính sách truyền cho <MotionConfig reducedMotion>. */
+export const reducedMotionPolicy: 'user' | 'never' = motionForced ? 'never' : 'user';
+
+/** Như useReducedMotion() của Motion, nhưng tôn trọng `?motion=1`. */
+export function useMotionReduced(): boolean {
+  const reduced = useReducedMotion();
+  return motionForced ? false : Boolean(reduced);
+}

@@ -1,6 +1,6 @@
 import React, { useEffect, useState, useRef } from 'react';
-import { motion, useReducedMotion } from 'motion/react';
-import { pillTransition } from '../motion';
+import { motion } from 'motion/react';
+import { pillTransition, useMotionReduced } from '../motion';
 import { CountUp } from './CountUp';
 import { sfx } from '../services/soundEffects';
 import { useTheme } from '../context/ThemeContext';
@@ -44,7 +44,7 @@ export const BlueprintHeaderRuler: React.FC<BlueprintHeaderRulerProps> = ({
   savedCount
 }) => {
   const { theme, toggleTheme, zoomLevel, zoomIn, zoomOut, setZoom } = useTheme();
-  const reduce = useReducedMotion();
+  const reduce = useMotionReduced();
   const isDarkMode = theme === 'dark';
   const progressFillRef = useRef<HTMLDivElement>(null);
   const [scrollPercent, setScrollPercent] = useState(0);

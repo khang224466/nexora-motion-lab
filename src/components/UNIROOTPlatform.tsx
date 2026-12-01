@@ -1,6 +1,6 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
-import { motion, AnimatePresence, useReducedMotion } from 'motion/react';
-import { routeMotion, pillTransition } from '../motion';
+import { motion, AnimatePresence } from 'motion/react';
+import { routeMotion, pillTransition, useMotionReduced } from '../motion';
 import { 
   Search, 
   Layers, 
@@ -708,7 +708,7 @@ const CombinationsCatalogView: React.FC<{
   const [selectedCategory, setSelectedCategory] = useState<ComboCategoryFilter>('ALL');
   const [comboSortBy, setComboSortBy] = useState<ComboSortOption>('popular');
   const [activeTab, setActiveTab] = useState<'combos' | 'schools' | 'majors'>('combos');
-  const reduceMotion = useReducedMotion();
+  const reduceMotion = useMotionReduced();
   const [visibleCount, setVisibleCount] = useState<number>(36);
   const [activeFilterDrawer, setActiveFilterDrawer] = useState<'location' | 'subject' | null>(null);
 

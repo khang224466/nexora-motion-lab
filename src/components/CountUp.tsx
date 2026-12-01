@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { useReducedMotion } from 'motion/react';
+import { useMotionReduced } from '../motion';
 
 interface CountUpProps {
   to: number;
@@ -30,7 +30,7 @@ export const CountUp: React.FC<CountUpProps> = ({
   duration = 1150,
 }) => {
   const ref = useRef<HTMLSpanElement>(null);
-  const reduce = useReducedMotion();
+  const reduce = useMotionReduced();
   const [value, setValue] = useState(reduce ? to : 0);
   const started = useRef(false);
 
