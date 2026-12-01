@@ -1,0 +1,561 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>NEXORA — GRID / GLYPH / CITY</title>
+<style>
+  @font-face{font-family:"Inter";src:url("fonts/inter-900.woff2") format("woff2");font-weight:900;font-display:block}
+  @font-face{font-family:"Inter";src:url("fonts/inter-500.woff2") format("woff2");font-weight:500;font-display:block}
+  html,body{margin:0;padding:0;width:1920px;height:1080px;overflow:hidden;background:#07080B}
+  svg{display:block}
+  text{font-family:"Inter",sans-serif;font-weight:500}
+  #type text{font-weight:900}
+</style>
+</head>
+<body>
+<svg id="stage" width="1920" height="1080" viewBox="0 0 1920 1080" xmlns="http://www.w3.org/2000/svg">
+  <defs id="defs"></defs>
+  <rect width="1920" height="1080" fill="#07080B"/>
+  <g id="grid"></g>
+  <g id="edges"></g>
+  <g id="objs"></g>
+  <g id="type"></g>
+  <g id="labels"></g>
+</svg>
+<script>
+(async function(){
+"use strict";
+
+let resolveReady;
+window.__ready = new Promise(r=>{ resolveReady = r; });
+
+const NS = "http://www.w3.org/2000/svg";
+const W = 1920, H = 1080, BEAT = 0.5, DUR = 15;
+const WHITE = "#F3F4F6", BLUE = "#2563EB", LIME = "#C6F135";
+const WORD = ["N","E","X","O","R","A"];
+const N_OBJ = 6;
+
+const defs  = document.getElementById("defs");
+const gGrid = document.getElementById("grid");
+const gEdges= document.getElementById("edges");
+const gObjs = document.getElementById("objs");
+const gType = document.getElementById("type");
+const gLabel= document.getElementById("labels");
+
+/* ---------------- easing: mọi thứ là hàm của t ---------------- */
+const clamp = (v,a=0,b=1)=> v<a?a:(v>b?b:v);
+const seg   = (t,t0,d)=> clamp((t-t0)/d);
+const eo    = p => p>=1 ? 1 : 1 - Math.exp(-6.2*p);   // exponential ease-out (chạm đích đúng 1)
+const sp    = p => p<=0 ? 0 : (p>=1 ? 1 : 1 - Math.exp(-9*p)*Math.cos(7*p)); // damped spring
+const lerp  = (a,b,p)=> a + (b-a)*p;
+const hx    = c => [parseInt(c.slice(1,3),16),parseInt(c.slice(3,5),16),parseInt(c.slice(5,7),16)];
+const mixC  = (a,b,p)=>{ const A=hx(a),B=hx(b); return "rgb("+A.map((v,i)=>Math.round(lerp(v,B[i],clamp(p)))).join(",")+")"; };
+
+/* ---------------- font thật, đo bằng getBBox (không dùng canvas) ---------------- */
+await document.fonts.load('900 100px "Inter"');
+await document.fonts.load('500 100px "Inter"');
+
+/* ---------------- 6 vật thể: khối + glyph ---------------- */
+const OBJ = [];
+for(let i=0;i<N_OBJ;i++){
+  const g = document.createElementNS(NS,"g");
+  const top = document.createElementNS(NS,"polygon");
+  const side= document.createElementNS(NS,"polygon");
+  const front=document.createElementNS(NS,"polygon");
+  top.setAttribute("fill", LIME); side.setAttribute("fill", BLUE); front.setAttribute("fill", WHITE);
+  g.append(top, side, front); gObjs.appendChild(g);
+
+  const f = document.createElementNS(NS,"filter");
+  f.setAttribute("id","blur"+i);
+  f.setAttribute("x","-40%"); f.setAttribute("y","-40%");
+  f.setAttribute("width","180%"); f.setAttribute("height","180%");
+  const fe = document.createElementNS(NS,"feGaussianBlur");
+  fe.setAttribute("stdDeviation","0 0");
+  f.appendChild(fe); defs.appendChild(f);
+
+  const tg = document.createElementNS(NS,"g");
+  const glyph = document.createElementNS(NS,"text");
+  glyph.setAttribute("fill","#07080B");
+  glyph.setAttribute("font-size","1000");
+  glyph.setAttribute("x","0"); glyph.setAttribute("y","0");
+  glyph.textContent = WORD[i];
+  tg.appendChild(glyph); gType.appendChild(tg);
+
+  OBJ.push({front, top, side, glyph, ggroup:g, tg, fe});
+}
+
+/* ink box thật tại font-size 1000:
+   width lấy từ getBBox (đúng advance của SVG), cap height lấy từ canvas —
+   getBBox trả cả line box (1210/1000) chứ không phải cap height (734/1000). */
+const mctx = document.createElement("canvas").getContext("2d");
+mctx.font = '900 1000px "Inter"';
+const META = OBJ.map(o=>{
+  const b = o.glyph.getBBox();
+  const m = mctx.measureText(o.glyph.textContent);
+  return { capH: m.actualBoundingBoxAscent, inkL: b.x, inkW: b.width };
+});
+const CAP0 = Math.max(...META.map(m=>m.capH));
+
+/* ---------------- layout ---------------- */
+const HEX_R = 300, HEX_C = {x:960, y:540};
+const NODE = 26;
+const KX = 0.62, KY = 0.50;            // camera iso duy nhất
+const DEPTH = 150;
+const GROUND = 752;
+const BOX_S = 84;
+
+function wordCells(capH, cy, gap){
+  const fs = 1000*capH/CAP0;
+  const parts = META.map(m=>({ w: m.inkW*fs/1000 }));
+  const total = parts.reduce((a,p)=>a+p.w,0) + gap*(N_OBJ-1);
+  let x = (W-total)/2;
+  const cells = parts.map(p=>{
+    const c = {x, y: cy-capH/2, w:p.w, h:capH};
+    x += p.w + gap;
+    return c;
+  });
+  return {cells, x0:(W-total)/2, x1:(W+total)/2};
+}
+const LETTERS = wordCells(200, 520, 30);
+const TITLE   = wordCells(262, 492, 34);
+const CELLS   = LETTERS.cells;
+const TCELLS  = TITLE.cells;
+
+/* ---------------- hình học theo thời gian ---------------- */
+function boxAt(t){
+  const u = t < 0.5 ? t : (t >= 14.5 ? t-14.5 : -1);
+  const pulse = u < 0 ? 1 : 1 + 0.34*Math.sin(Math.PI*clamp(u/0.5));
+  const s = BOX_S*pulse;
+  return {x:960-s/2, y:540-s/2, w:s, h:s};
+}
+const mixG = (a,b,p)=> ({x:lerp(a.x,b.x,p), y:lerp(a.y,b.y,p), w:lerp(a.w,b.w,p), h:lerp(a.h,b.h,p)});
+
+function hexAt(t,i){
+  const bt = Math.floor(t/BEAT)*BEAT;
+  const odd = Math.floor(t/BEAT) % 2 === 1;
+  const wv = eo(seg(t,bt,0.14)) * (odd ? 1 : 0);
+  const amp = 0.30 * clamp(Math.min(seg(t,4.00,0.20), 1-seg(t,5.40,0.24)));
+  const r = HEX_R * (1 + amp*(i%2 ? 1 : -1) * wv);
+  const a = -Math.PI/2 + i*Math.PI/3;
+  return {x: HEX_C.x + Math.cos(a)*r - NODE/2, y: HEX_C.y + Math.sin(a)*r - NODE/2, w:NODE, h:NODE};
+}
+const CITY_H = [150,240,320,200,280,180];
+const cityX = i => 500 + i*162;
+const cityW = 110;
+function cityAt(t,i){
+  const h = lerp(NODE, CITY_H[i], eo(seg(t, 7.62 + i*0.19, 0.34)));
+  return {x: cityX(i), y: GROUND-h, w: cityW, h};
+}
+const BVAL = [72,94,38,44,58,70];
+const BAR_X = 706, BAR_MAX = 508, BAR_Y0 = 462, BAR_H = 36, BAR_DY = 66;
+function barAt(t,i){
+  const g = eo(seg(t, 9.15 + i*0.42, 0.34));
+  return {x: BAR_X, y: BAR_Y0 + i*BAR_DY, w: Math.max(5, BVAL[i]/100*BAR_MAX*g), h: BAR_H};
+}
+
+/* ---------------- grid tĩnh ---------------- */
+const gridV = [], gridH = [];
+for(let i=1;i<12;i++){
+  const l = document.createElementNS(NS,"line");
+  l.setAttribute("x1", i*160); l.setAttribute("x2", i*160);
+  l.setAttribute("y1", 0);     l.setAttribute("y2", H);
+  l.setAttribute("stroke", WHITE); l.setAttribute("stroke-width","1");
+  gGrid.appendChild(l); gridV.push(l);
+}
+for(let j=1;j<6;j++){
+  const l = document.createElementNS(NS,"line");
+  l.setAttribute("y1", j*180); l.setAttribute("y2", j*180);
+  l.setAttribute("x1", 0);     l.setAttribute("x2", W);
+  l.setAttribute("stroke", WHITE); l.setAttribute("stroke-width","1");
+  gGrid.appendChild(l); gridH.push(l);
+}
+
+/* ---------------- edges ---------------- */
+const EDGE = [];
+for(let i=0;i<6;i++){
+  const l = document.createElementNS(NS,"line");
+  l.setAttribute("stroke", BLUE); l.setAttribute("stroke-width","1.5");
+  gEdges.appendChild(l); EDGE.push(l);
+}
+const ground = document.createElementNS(NS,"line");
+ground.setAttribute("stroke", WHITE); ground.setAttribute("stroke-opacity",".30");
+ground.setAttribute("stroke-width","1.5");
+gEdges.appendChild(ground);
+
+const PANEL = {x:520, y:210, w:880, h:670};
+const panel = document.createElementNS(NS,"path");
+panel.setAttribute("d", `M${PANEL.x} ${PANEL.y} H${PANEL.x+PANEL.w} V${PANEL.y+PANEL.h} H${PANEL.x} Z`);
+panel.setAttribute("fill","none"); panel.setAttribute("stroke",WHITE);
+panel.setAttribute("stroke-opacity",".18"); panel.setAttribute("stroke-width","1.5");
+gEdges.appendChild(panel);
+const PANEL_LEN = 2*(PANEL.w+PANEL.h);
+
+const underline = document.createElementNS(NS,"rect");
+underline.setAttribute("fill", LIME);
+gEdges.appendChild(underline);
+
+/* ---------------- labels ---------------- */
+function mkText(str, size, weight, fill, opacity, ls){
+  const t = document.createElementNS(NS,"text");
+  t.textContent = str;
+  t.setAttribute("font-size", size);
+  t.setAttribute("font-weight", weight);
+  t.setAttribute("fill", fill);
+  t.setAttribute("fill-opacity", opacity);
+  if(ls) t.setAttribute("letter-spacing", ls);
+  gLabel.appendChild(t);
+  return t;
+}
+const L_static = mkText("NEXORA · GRID / GLYPH / CITY", 15, 500, WHITE, .40, 4);
+L_static.setAttribute("x", 64); L_static.setAttribute("y", 1018);
+
+const L_head = mkText("RIASEC · CAREER FIT", 15, 500, BLUE, 1, 3.6);
+L_head.setAttribute("x", 556); L_head.setAttribute("y", 254);
+
+const L_count = mkText("0", 92, 900, WHITE, 1, 0);
+L_count.setAttribute("x", 552); L_count.setAttribute("y", 368);
+
+const L_cap = mkText("VERIFIED UNIVERSITIES", 13, 500, WHITE, .50, 3.2);
+L_cap.setAttribute("x", 556); L_cap.setAttribute("y", 398);
+
+const L_bars = WORD.map((ch,i)=>{
+  const t = mkText(ch, 26, 500, WHITE, .90, 0);
+  t.setAttribute("x", 562); t.setAttribute("y", BAR_Y0 + i*BAR_DY + 26);
+  return t;
+});
+const L_vals = WORD.map((ch,i)=>{
+  const t = mkText("0", 22, 500, LIME, 1, 0);
+  t.setAttribute("x", 1354); t.setAttribute("y", BAR_Y0 + i*BAR_DY + 26);
+  t.setAttribute("text-anchor","end");
+  return t;
+});
+
+const L_sub = mkText("DATA-BACKED CAREER INTELLIGENCE", 26, 500, WHITE, .80, 7);
+L_sub.setAttribute("x", TITLE.x0); L_sub.setAttribute("y", 690);
+
+const L_meta = mkText("MOTION SYSTEM · 2026", 15, 500, WHITE, .45, 4.4);
+L_meta.setAttribute("x", TITLE.x0); L_meta.setAttribute("y", 728);
+
+/* ---------------- trạng thái một vật thể ---------------- */
+function geoAt(t,i){
+  const box = boxAt(t);
+  const cell = CELLS[i], tcell = TCELLS[i];
+
+  /* S1 — kinetic type: ô vuông tách thành chữ */
+  if(t < 3.0){
+    const p = sp(seg(t, 0.50 + i*0.42, 0.40));
+    return {
+      g: mixG(box, cell, p), d:0,
+      front: mixC(LIME, WHITE, clamp((p-0.25)/0.5)),
+      gclip: clamp((p-0.55)/0.45)
+    };
+  }
+
+  /* S2 — shape morph: chữ thu thành nút lục giác, nút morph theo beat */
+  if(t < 6.0){
+    const p = sp(seg(t, 3.00 + i*0.06, 0.62));
+    return {
+      g: mixG(cell, hexAt(t,i), p), d:0,
+      front: mixC(WHITE, LIME, clamp((p-0.5)/0.5)),
+      gclip: 1 - clamp(seg(t, 3.00, 0.12))
+    };
+  }
+
+  /* S3 — 2D → 3D: lục giác dàn thành mặt bằng, rồi đùn lên thành thành phố */
+  if(t < 9.0){
+    const flat = {x: cityX(i), y: GROUND-NODE, w: cityW, h: NODE};
+    const pMove = sp(seg(t, 6.00 + i*0.05, 0.70));
+    const city = cityAt(t,i);
+    const pGrow = clamp((city.h - NODE) / Math.max(1, CITY_H[i]-NODE));
+    const g = mixG(mixG(hexAt(5.99,i), flat, pMove), city, pGrow);
+    return {
+      g, d: DEPTH * eo(seg(t, 6.68 + i*0.06, 0.42)),
+      front: mixC(LIME, WHITE, pGrow),
+      gclip: 0
+    };
+  }
+
+  /* S4 — data / UI: khối dẹt thành 6 thanh số liệu */
+  if(t < 12.0){
+    const p = sp(seg(t, 9.02 + i*0.04, 0.62));
+    return {
+      g: mixG(cityAt(8.99,i), barAt(t,i), p),
+      d: DEPTH * (1 - eo(seg(t, 9.00 + i*0.03, 0.24))),
+      front: mixC(WHITE, LIME, clamp((p-0.3)/0.6)),
+      gclip: 0
+    };
+  }
+
+  /* S5 — end title: thanh số liệu dựng thành wordmark, rồi thu về ô vuông */
+  const p = sp(seg(t, 12.00 + i*0.10, 0.66));
+  if(t < 14.5){
+    return {
+      g: mixG(barAt(11.99,i), tcell, p), d:0,
+      front: mixC(LIME, WHITE, clamp((p-0.4)/0.6)),
+      gclip: clamp((p-0.62)/0.38)
+    };
+  }
+  const p2 = sp(seg(t, 14.50 + i*0.02, 0.36));
+  return {
+    g: mixG(tcell, boxAt(t), p2), d:0,
+    front: mixC(WHITE, LIME, clamp((p2-0.35)/0.5)),
+    gclip: 1 - clamp(seg(t, 14.50, 0.16))
+  };
+}
+
+/* ---------------- render ---------------- */
+function setPts(el, pts){
+  el.setAttribute("points", pts.map(p=>p[0].toFixed(2)+","+p[1].toFixed(2)).join(" "));
+}
+function dash(el, len, p){
+  el.setAttribute("stroke-dasharray", len.toFixed(2));
+  el.setAttribute("stroke-dashoffset", (len*(1-p)).toFixed(2));
+}
+
+function render(t){
+  /* grid: mỗi beat một nhịp, luân phiên dọc / ngang */
+  const beat = Math.floor(t/BEAT);
+  const age  = t - beat*BEAT;
+  const pulse= Math.max(0, 1-age/0.12);
+  const vO = (0.085 + (beat%2===0 ? 0.055*pulse : 0)).toFixed(3);
+  const hO = (0.085 + (beat%2===1 ? 0.055*pulse : 0)).toFixed(3);
+  for(const l of gridV) l.setAttribute("stroke-opacity", vO);
+  for(const l of gridH) l.setAttribute("stroke-opacity", hO);
+
+  /* hexagon edges */
+  for(let i=0;i<6;i++){
+    const a = hexAt(t,i), b = hexAt(t,(i+1)%6);
+    const l = EDGE[i];
+    const ax = a.x+NODE/2, ay = a.y+NODE/2, bx = b.x+NODE/2, by = b.y+NODE/2;
+    const len = Math.hypot(bx-ax, by-ay);
+    const p = clamp(seg(t, 3.55 + i*0.07, 0.34));
+    l.setAttribute("x1", ax.toFixed(2)); l.setAttribute("y1", ay.toFixed(2));
+    l.setAttribute("x2", bx.toFixed(2)); l.setAttribute("y2", by.toFixed(2));
+    dash(l, len, (t >= 3.0 && t < 9.0) ? p : 0);
+    l.setAttribute("stroke", mixC(BLUE, WHITE, clamp(seg(t,6.0,0.3))*0.35));
+  }
+
+  /* ground */
+  ground.setAttribute("x1", 430); ground.setAttribute("x2", 1500);
+  ground.setAttribute("y1", GROUND); ground.setAttribute("y2", GROUND);
+  dash(ground, 1070, clamp(seg(t,7.40,0.45)));
+
+  /* panel */
+  /* panel vẽ ra rồi rút lại khi thành chữ — không fade */
+  dash(panel, PANEL_LEN, clamp(seg(t,9.10,0.40)) * (1-clamp(seg(t,12.02,0.26))));
+
+  /* lục giác rút đi khi panel xuất hiện */
+  for(const l of EDGE){
+    if(t >= 8.55) dash(l, Math.hypot(+l.getAttribute("x2")-+l.getAttribute("x1"), +l.getAttribute("y2")-+l.getAttribute("y1")), 1-clamp(seg(t,8.55,0.40)));
+  }
+  panel.setAttribute("opacity", "1");
+
+  /* underline: bật 13.45, thu lại khi gập về ô vuông (loop) */
+  const up = eo(seg(t,13.45,0.45)) * (1-clamp(seg(t,14.28,0.20)));
+  underline.setAttribute("x", TITLE.x0);
+  underline.setAttribute("y", 632);
+  underline.setAttribute("width", Math.max(0,(TITLE.x1-TITLE.x0)*up));
+  underline.setAttribute("height", 9);
+
+  /* objects */
+  for(let i=0;i<N_OBJ;i++){
+    const o = OBJ[i], st = geoAt(t,i), g = st.g, d = Math.max(0, st.d);
+    const x=g.x, y=g.y, w=Math.max(0.01,g.w), hh=Math.max(0.01,g.h);
+    const dx = KX*d, dy = KY*d;
+
+    o.front.setAttribute("fill", st.front);
+    if(d < 0.4){
+      setPts(o.front, [[x,y],[x+w,y],[x+w,y+hh],[x,y+hh]]);
+      o.top.setAttribute("points",""); o.side.setAttribute("points","");
+    }else{
+      setPts(o.top,  [[x,y],[x+dx,y-dy],[x+w+dx,y-dy],[x+w,y]]);
+      setPts(o.side, [[x+w,y],[x+w+dx,y-dy],[x+w+dx,y-dy+hh],[x+w,y+hh]]);
+      setPts(o.front,[[x,y],[x+w,y],[x+w,y+hh],[x,y+hh]]);
+    }
+
+    /* glyph: fit ink box (đo bằng getBBox) vào khối, wipe từ dưới lên */
+    const m = META[i];
+    const fs = hh*1000/CAP0;
+    const inkW = m.inkW*fs/1000, inkH = m.capH*fs/1000;
+    o.glyph.setAttribute("x", (x + (w-inkW)/2 - m.inkL*fs/1000).toFixed(2));
+    o.glyph.setAttribute("y", (y + (hh-inkH)/2 + inkH).toFixed(2));
+    o.glyph.setAttribute("font-size", fs.toFixed(2));
+    const gc = clamp(st.gclip);
+    o.glyph.style.clipPath = gc >= 0.995 ? "none" : "inset(" + ((1-gc)*100).toFixed(2) + "% 0 0 0)";
+
+    /* blur theo vector vận tốc */
+    const st0 = geoAt(t-0.012, i);
+    const bx = clamp(Math.abs(g.x-st0.g.x)/0.012/1500,0,1)*7;
+    const by = clamp(Math.abs(g.y-st0.g.y)/0.012/1500,0,1)*7;
+    o.fe.setAttribute("stdDeviation", bx.toFixed(2)+" "+by.toFixed(2));
+    o.ggroup.setAttribute("filter", (bx+by) > 0.3 ? "url(#blur"+i+")" : "none");
+    o.tg.setAttribute("filter", (bx+by) > 0.6 ? "url(#blur"+i+")" : "none");
+  }
+
+  /* data labels */
+  const dataOn = t > 9.08 && t < 12.34;
+  const headP = eo(seg(t,9.10,0.30));
+  L_head.style.clipPath = headP >= 0.995 ? "none" : "inset(0 " + ((1-headP)*100).toFixed(1) + "% 0 0)";
+  L_head.style.opacity = dataOn ? 1 : 0;
+
+  const cP = eo(seg(t,9.20,1.75));
+  L_count.textContent = String(Math.round(300*cP));
+  L_count.style.opacity = dataOn ? 1 : 0;
+  L_cap.style.opacity = dataOn ? 0.5 : 0;
+
+  L_bars.forEach((el,i)=>{
+    el.style.opacity = dataOn ? 0.90 : 0;
+    const grow = eo(seg(t, 9.10 + i*0.42, 0.30));
+    L_vals[i].textContent = String(Math.round(BVAL[i]*grow));
+    L_vals[i].style.opacity = dataOn ? 1 : 0;
+  });
+
+  /* title labels */
+  const subP = eo(seg(t,13.50,0.40));
+  L_sub.style.clipPath = subP >= 0.995 ? "none" : "inset(0 " + ((1-subP)*100).toFixed(1) + "% 0 0)";
+  L_sub.style.opacity = (subP > 0.02 && t < 14.5) ? 1 : 0;
+  const metaP = eo(seg(t,13.70,0.40));
+  L_meta.style.clipPath = metaP >= 0.995 ? "none" : "inset(0 " + ((1-metaP)*100).toFixed(1) + "% 0 0)";
+  L_meta.style.opacity = (metaP > 0.02 && t < 14.5) ? 1 : 0;
+
+  L_static.style.opacity = 0.40;
+
+  /* drift rất nhẹ khi title đứng (không có cú hold nào quá 0.5s) */
+  const dz = 1 + 0.012 * eo(seg(t,13.40,0.80)) * (1 - clamp(seg(t,14.50,0.40)));
+  const tr = "translate(960 540) scale(" + dz.toFixed(5) + ") translate(-960 -540)";
+  gObjs.setAttribute("transform", tr);
+  gType.setAttribute("transform", tr);
+}
+
+/* ---------------- public ---------------- */
+function seek(t){ render(clamp(t, 0, DUR)); }
+window.seek = seek;
+window.DUR = DUR;
+render(0);
+resolveReady(true);
+})();
+</script>
+<script>
+/* ---------------- soundtrack: Web Audio API, OfflineAudioContext → WAV ---------------- */
+(function(){
+"use strict";
+const SR = 48000, LEN = 15, BEAT = 0.5;
+const softclip = x => Math.tanh(x*1.15) * 0.92;
+
+window.renderAudio = async function(){
+  const off = new OfflineAudioContext(2, SR*LEN, SR);
+
+  const comp = off.createDynamicsCompressor();
+  comp.threshold.value = -16; comp.knee.value = 6; comp.ratio.value = 5;
+  comp.attack.value = 0.004; comp.release.value = 0.16;
+  const master = off.createGain(); master.gain.value = 0.85;
+  comp.connect(master); master.connect(off.destination);
+
+  const NB = off.createBuffer(1, SR*2, SR);
+  const nd = NB.getChannelData(0);
+  for(let i=0;i<nd.length;i++) nd[i] = Math.random()*2-1;
+  function noise(t, dur, type, freq, q, peak, decay){
+    const s = off.createBufferSource(); s.buffer = NB; s.loop = true;
+    const f = off.createBiquadFilter(); f.type = type; f.frequency.value = freq; f.Q.value = q;
+    const g = off.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(peak, t+0.004);
+    g.gain.exponentialRampToValueAtTime(0.0001, t+decay);
+    s.connect(f).connect(g).connect(comp);
+    s.start(t); s.stop(t+dur);
+  }
+
+  /* kick trên mọi beat */
+  for(let b=0;b<30;b++){
+    const t = b*BEAT;
+    const o = off.createOscillator(), g = off.createGain();
+    o.type = "sine";
+    o.frequency.setValueAtTime(160, t);
+    o.frequency.exponentialRampToValueAtTime(46, t+0.09);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(t<12?0.62:0.72, t+0.006);
+    g.gain.exponentialRampToValueAtTime(0.0001, t+0.26);
+    o.connect(g).connect(comp); o.start(t); o.stop(t+0.30);
+    noise(t, 0.05, "highpass", 2400, 0.7, 0.075, 0.028);
+  }
+
+  /* hat trên phách lẻ */
+  for(let b=0;b<30;b++){
+    const t = b*BEAT + 0.25;
+    if(t > 14.4) continue;
+    noise(t, 0.06, "highpass", 8200, 0.9, 0.042, 0.030);
+  }
+
+  /* hit khi đổi cảnh */
+  function hit(t, gain){
+    const o = off.createOscillator(), g = off.createGain();
+    o.type = "sine";
+    o.frequency.setValueAtTime(96, t);
+    o.frequency.exponentialRampToValueAtTime(38, t+0.34);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(gain, t+0.008);
+    g.gain.exponentialRampToValueAtTime(0.0001, t+0.55);
+    o.connect(g).connect(comp); o.start(t); o.stop(t+0.6);
+    noise(t, 0.35, "bandpass", 900, 0.8, gain*0.42, 0.22);
+  }
+  [3.0, 6.0, 9.0, 12.0, 14.5].forEach((t,k)=>hit(t, k===3?0.55:0.40));
+
+  /* riser vào bar mạnh nhất (12.0 – 14.0) */
+  {
+    const t0 = 12.0, t1 = 14.0;
+    const s = off.createBufferSource(); s.buffer = NB; s.loop = true;
+    const f = off.createBiquadFilter(); f.type = "bandpass"; f.Q.value = 1.4;
+    f.frequency.setValueAtTime(320, t0);
+    f.frequency.exponentialRampToValueAtTime(7200, t1);
+    const g = off.createGain();
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.exponentialRampToValueAtTime(0.20, t1-0.03);
+    g.gain.exponentialRampToValueAtTime(0.0001, t1+0.06);
+    s.connect(f).connect(g).connect(comp); s.start(t0); s.stop(t1+0.1);
+
+    const o = off.createOscillator(), og = off.createGain();
+    o.type = "sawtooth";
+    o.frequency.setValueAtTime(110, t0);
+    o.frequency.exponentialRampToValueAtTime(880, t1);
+    og.gain.setValueAtTime(0.0001, t0);
+    og.gain.exponentialRampToValueAtTime(0.055, t1-0.05);
+    og.gain.exponentialRampToValueAtTime(0.0001, t1+0.04);
+    o.connect(og).connect(comp); o.start(t0); o.stop(t1+0.08);
+  }
+
+  /* nền sub rất nhẹ */
+  {
+    const t0 = 0, t1 = 14.5;
+    const o = off.createOscillator(), g = off.createGain();
+    o.type = "sine"; o.frequency.value = 55;
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.exponentialRampToValueAtTime(0.05, 0.4);
+    g.gain.setValueAtTime(0.05, t1-0.6);
+    g.gain.exponentialRampToValueAtTime(0.0001, t1);
+    o.connect(g).connect(comp); o.start(t0); o.stop(t1+0.02);
+  }
+
+  const buf = await off.startRendering();
+  const ch = buf.numberOfChannels, len = buf.length;
+  const L = buf.getChannelData(0), R = ch>1 ? buf.getChannelData(1) : L;
+  const bytes = new Uint8Array(44 + len*4);
+  const dv = new DataView(bytes.buffer);
+  const wstr = (o,s)=>{ for(let i=0;i<s.length;i++) dv.setUint8(o+i, s.charCodeAt(i)); };
+  wstr(0,"RIFF"); dv.setUint32(4, 36+len*4, true); wstr(8,"WAVE");
+  wstr(12,"fmt "); dv.setUint32(16,16,true); dv.setUint16(20,1,true);
+  dv.setUint16(22,2,true); dv.setUint32(24,SR,true); dv.setUint32(28,SR*4,true);
+  dv.setUint16(32,4,true); dv.setUint16(34,16,true);
+  wstr(36,"data"); dv.setUint32(40,len*4,true);
+  for(let i=0;i<len;i++){
+    dv.setInt16(44+i*4, Math.max(-1,Math.min(1,softclip(L[i])))*32767, true);
+    dv.setInt16(46+i*4, Math.max(-1,Math.min(1,softclip(R[i])))*32767, true);
+  }
+  let bin = "";
+  for(let i=0;i<bytes.length;i+=8192)
+    bin += String.fromCharCode.apply(null, bytes.subarray(i, i+8192));
+  return btoa(bin);
+};
+})();
+</script>
+</body>
+</html>

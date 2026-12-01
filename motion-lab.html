@@ -1,0 +1,786 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>NEXORA — Motion Lab</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Roboto+Condensed:wght@600;700;800&family=Roboto:wght@400;500;700&family=Roboto+Mono:wght@400;500&display=swap');
+
+  /* ============ TOKENS — khớp mục 3.1 của spec ============ */
+  :root{
+    --ink:#07080B;
+    --line:rgba(255,255,255,.085);
+    --line-strong:rgba(255,255,255,.16);
+    --txt:#F3F4F6;
+    --dim:#8E929F;
+    --dim-2:#5E6472;
+    --blue:#2563EB;
+    --cyan:#60A5FA;
+    --lime:#C6F135;
+
+    --ease:cubic-bezier(.16,1,.3,1);        /* enter  */
+    --ease-morph:cubic-bezier(.65,0,.35,1); /* morph  */
+    --spring:cubic-bezier(.34,1.4,.64,1);   /* overshoot nhẹ */
+
+    --d-feedback:120ms;
+    --d-hover:220ms;
+    --d-view:460ms;
+    --d-reveal:720ms;
+    --d-narrative:1200ms;
+
+    --font-head:'Roboto Condensed','Arial Narrow',sans-serif;
+    --font-body:'Roboto',system-ui,-apple-system,'Segoe UI',sans-serif;
+    --font-mono:'Roboto Mono','SF Mono',ui-monospace,Menlo,monospace;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;background:var(--ink);color:var(--txt)}
+  body{font-family:var(--font-body);-webkit-font-smoothing:antialiased;overflow-x:hidden}
+  ::selection{background:var(--lime);color:#0C0D0E}
+  ::-webkit-scrollbar{width:8px}
+  ::-webkit-scrollbar-track{background:var(--ink)}
+  ::-webkit-scrollbar-thumb{background:#22262F;border-radius:99px}
+  a{color:inherit}
+  button:focus-visible{outline:2px solid var(--cyan);outline-offset:3px}
+
+  /* ============ BACKDROP ============ */
+  .bg-layer{position:fixed;inset:0;pointer-events:none;z-index:0}
+  .bg-grid{
+    background-image:
+      radial-gradient(circle at 82% 8%, rgba(37,99,235,.13), transparent 42%),
+      radial-gradient(circle at 8% 82%, rgba(96,165,250,.06), transparent 38%),
+      linear-gradient(to right, rgba(255,255,255,.028) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(255,255,255,.028) 1px, transparent 1px);
+    background-size:100% 100%,100% 100%,96px 96px,96px 96px;
+    transition:transform 900ms var(--ease);
+  }
+  .bg-dots{
+    background-image:radial-gradient(rgba(255,255,255,.07) 1px, transparent 1px);
+    background-size:24px 24px;
+    mask-image:radial-gradient(ellipse at 50% 30%, #000 20%, transparent 78%);
+  }
+
+  /* ============ SHELL ============ */
+  .wrap{position:relative;z-index:2;max-width:1180px;margin:0 auto;padding:0 32px}
+
+  /* ============ SHUTTER (page transition) ============ */
+  .shutter{position:fixed;inset:0;z-index:90;display:flex;pointer-events:none;visibility:hidden}
+  .shutter.play{visibility:visible}
+  .shutter span{
+    flex:1;background:var(--ink);transform-origin:top;
+    border-right:1px solid rgba(255,255,255,.05);
+  }
+
+  /* ============ TOPBAR ============ */
+  .topbar{
+    position:sticky;top:0;z-index:40;
+    backdrop-filter:blur(18px) saturate(140%);
+    background:linear-gradient(to bottom, rgba(7,8,11,.94), rgba(7,8,11,.72));
+    border-bottom:1px solid var(--line);
+  }
+  .statusbar{
+    border-bottom:1px solid rgba(255,255,255,.04);
+    font-family:var(--font-mono);font-size:10.5px;letter-spacing:.13em;
+    color:var(--dim-2);text-transform:uppercase;
+  }
+  .statusbar .row{display:flex;align-items:center;gap:14px;height:30px;justify-content:space-between;white-space:nowrap}
+  .statusbar b{color:var(--lime);font-weight:500}
+  .live{display:inline-flex;align-items:center;gap:6px;color:var(--dim)}
+  .live i{width:5px;height:5px;border-radius:50%;background:var(--lime)}
+
+  .nav-row{display:flex;align-items:center;gap:26px;height:64px}
+  .logo{display:flex;align-items:baseline;gap:7px;font-family:var(--font-head);font-weight:800;letter-spacing:-.02em;font-size:19px;white-space:nowrap}
+  .logo .nx{color:var(--blue);font-size:21px}
+  .logo small{font-family:var(--font-mono);font-size:9px;letter-spacing:.16em;color:var(--dim-2);font-weight:400}
+
+  .nav{position:relative;display:flex;align-items:center;gap:2px;margin-left:auto}
+  .nav button{
+    all:unset;cursor:pointer;position:relative;z-index:2;
+    padding:9px 14px;font-size:13px;font-family:var(--font-body);color:var(--dim);
+    transition:color var(--d-hover) var(--ease);
+  }
+  .nav button b{font-family:var(--font-mono);font-size:9.5px;letter-spacing:.1em;color:var(--dim-2);margin-right:7px;transition:color var(--d-hover) var(--ease)}
+  .nav button:hover{color:var(--txt)}
+  .nav button.on{color:var(--txt)}
+  .nav button.on b{color:var(--cyan)}
+  /* Pill: chỉ animate transform. Width đặt một lần, chênh lệch bù bằng scaleX (kiểu FLIP). */
+  .nav-pill{
+    position:absolute;top:3px;left:0;height:32px;width:0;border-radius:7px;
+    background:rgba(37,99,235,.16);border:1px solid rgba(96,165,250,.34);
+    transform-origin:left center;transform:translateX(0) scaleX(1);
+    transition:transform var(--d-view) var(--ease);
+  }
+  .cta{
+    all:unset;cursor:pointer;
+    padding:10px 18px;border-radius:6px;background:var(--txt);color:#0A0B0F;
+    font-size:12.5px;font-weight:600;white-space:nowrap;
+    transition:transform var(--d-hover) var(--ease), background var(--d-hover) var(--ease);
+  }
+  .cta:hover{transform:translateY(-1px);background:#fff}
+
+  /* ============ SECTION LABEL ============ */
+  .spec{
+    font-family:var(--font-mono);font-size:10px;letter-spacing:.12em;text-transform:uppercase;
+    color:var(--dim-2);display:flex;align-items:center;gap:8px;margin-bottom:18px;
+  }
+  .spec::before{content:"";width:18px;height:1px;background:var(--line-strong)}
+
+  section{padding:76px 0;position:relative}
+
+  /* ============ HERO ============ */
+  .hero{padding:104px 0 84px}
+  .eyebrow{
+    display:inline-flex;align-items:center;gap:9px;
+    font-family:var(--font-mono);font-size:10.5px;letter-spacing:.16em;text-transform:uppercase;
+    color:var(--cyan);border:1px solid rgba(96,165,250,.24);background:rgba(37,99,235,.08);
+    padding:6px 11px;border-radius:4px;
+  }
+  .eyebrow i{width:4px;height:4px;background:var(--cyan);display:block}
+  .hero h1{
+    font-family:var(--font-head);font-weight:800;
+    font-size:clamp(40px,6.1vw,78px);line-height:.94;letter-spacing:-.028em;
+    margin:26px 0 0;text-transform:uppercase;
+  }
+  .hero h1 em{font-style:normal;color:var(--blue)}
+  .hero h1 .thin{color:var(--dim-2);font-weight:700}
+  .mask{display:block;overflow:hidden;padding-bottom:2px}
+  .mask > span{display:block;transform:translateY(112%);transition:transform var(--d-narrative) var(--ease), opacity 800ms var(--ease);opacity:0}
+  .intro-in .mask > span{transform:none;opacity:1;transition-delay:calc(var(--i) * 85ms)}
+
+  .hero p.lede{max-width:56ch;color:var(--dim);font-size:15.5px;line-height:1.65;margin:28px 0 0}
+  .hero-actions{display:flex;align-items:center;gap:12px;margin-top:34px;flex-wrap:wrap}
+
+  .stat-row{display:flex;margin-top:56px;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+  .stat{flex:1;padding:22px 26px 22px 0;position:relative}
+  .stat + .stat{padding-left:26px}
+  .stat + .stat::before{content:"";position:absolute;left:0;top:22%;bottom:22%;width:1px;background:var(--line)}
+  .stat .n{font-family:var(--font-head);font-weight:800;font-size:34px;letter-spacing:-.02em;line-height:1;font-variant-numeric:tabular-nums}
+  .stat .n small{font-size:13px;color:var(--dim-2);font-weight:600;margin-left:4px}
+  .stat .k{font-family:var(--font-mono);font-size:9.5px;letter-spacing:.14em;text-transform:uppercase;color:var(--dim-2);margin-top:9px}
+  .stat.verified .n{color:var(--lime)}
+
+  /* ============ SIGNAL LINE ============ */
+  .signal{position:relative;height:64px;margin-top:8px;overflow:hidden}
+  .signal svg{width:100%;height:100%}
+
+  /* ============ CARDS ============ */
+  .deck{display:grid;grid-template-columns:repeat(3,1fr);gap:18px;margin-top:40px}
+  .card{
+    position:relative;border-radius:10px;overflow:hidden;
+    background:linear-gradient(180deg, rgba(23,27,37,.9), rgba(11,13,18,.92));
+    border:1px solid var(--line);
+    padding:26px 24px 24px;
+    transition:transform var(--d-view) var(--ease), border-color var(--d-hover) var(--ease);
+  }
+  .card.tilt{transition:transform var(--d-feedback) linear, border-color var(--d-hover) var(--ease)}
+  .card::before{ /* spotlight theo con trỏ — opacity, không animate box-shadow */
+    content:"";position:absolute;inset:0;opacity:0;pointer-events:none;
+    transition:opacity var(--d-hover) var(--ease);
+    background:radial-gradient(260px circle at var(--mx,50%) var(--my,0%), rgba(37,99,235,.22), transparent 62%);
+  }
+  .card:hover{border-color:rgba(96,165,250,.42)}
+  .card:hover::before{opacity:1}
+  .card .idx{
+    font-family:var(--font-mono);font-size:10px;letter-spacing:.18em;color:var(--dim-2);
+    display:flex;align-items:center;justify-content:space-between;
+  }
+  .card .idx .tag{
+    font-family:var(--font-mono);font-size:9px;letter-spacing:.1em;text-transform:uppercase;
+    padding:4px 7px;border-radius:3px;color:var(--cyan);
+    background:rgba(37,99,235,.12);border:1px solid rgba(96,165,250,.2);
+  }
+  .card .icon{
+    width:38px;height:38px;border-radius:8px;margin:26px 0 20px;
+    display:grid;place-items:center;
+    background:rgba(37,99,235,.1);border:1px solid rgba(96,165,250,.22);
+    color:var(--cyan);
+    transition:transform var(--d-hover) var(--ease), background var(--d-hover) var(--ease), color var(--d-hover) var(--ease);
+  }
+  .card:hover .icon{transform:translateY(-3px) rotate(-4deg);background:rgba(37,99,235,.22);color:#fff}
+  .card h3{font-family:var(--font-head);font-weight:700;text-transform:uppercase;font-size:19px;line-height:1.15;margin:0 0 12px}
+  .card p{color:var(--dim);font-size:13.5px;line-height:1.62;margin:0}
+  .card .go{
+    display:flex;align-items:center;gap:8px;margin-top:22px;
+    font-family:var(--font-mono);font-size:10px;letter-spacing:.14em;text-transform:uppercase;color:var(--dim-2);
+    transition:color var(--d-feedback) var(--ease);
+  }
+  .card .go span{transition:transform var(--d-feedback) var(--ease)}
+  .card:hover .go{color:var(--lime)}
+  .card:hover .go span{transform:translateX(5px)}
+  .card .rail{position:absolute;left:0;right:0;bottom:0;height:1px;background:var(--line)}
+  .card .rail i{
+    display:block;height:100%;width:100%;background:var(--lime);
+    transform-origin:left center;transform:scaleX(0);
+    transition:transform 620ms var(--ease);
+  }
+  .card:hover .rail i{transform:scaleX(1)}
+
+  /* ============ STAGE / STEP FLOW ============ */
+  .stage{margin-top:30px;border:1px solid var(--line);border-radius:12px;background:linear-gradient(180deg, rgba(15,17,24,.9), rgba(9,10,14,.94));overflow:hidden}
+  .stage-top{display:flex;align-items:center;gap:12px;padding:16px 20px;border-bottom:1px solid var(--line)}
+  .chapter{font-family:var(--font-mono);font-size:10px;letter-spacing:.15em;text-transform:uppercase;color:var(--dim-2)}
+  .chapter b{color:var(--txt);font-weight:500}
+  .steps{margin-left:auto;display:flex;gap:4px}
+  .steps button{
+    all:unset;cursor:pointer;white-space:nowrap;padding:7px 12px;border-radius:5px;font-size:12px;color:var(--dim);
+    border:1px solid transparent;
+    transition:color var(--d-hover) var(--ease), background var(--d-hover) var(--ease), border-color var(--d-hover) var(--ease);
+  }
+  .steps button:hover{color:var(--txt);background:rgba(255,255,255,.04)}
+  .steps button.on{color:#fff;background:var(--blue);border-color:#3B82F6}
+  .progress{height:2px;background:rgba(255,255,255,.05);position:relative;overflow:hidden}
+  .progress i{
+    display:block;height:100%;width:100%;
+    background:linear-gradient(90deg,var(--blue),var(--cyan) 60%,var(--lime));
+    transform-origin:left center;transform:scaleX(.25);
+    transition:transform 620ms var(--ease);
+  }
+  .panel{padding:32px 30px 28px;min-height:206px;position:relative}
+  .panel h2{font-family:var(--font-head);font-size:26px;font-weight:700;text-transform:uppercase;margin:0 0 12px}
+  .panel p{color:var(--dim);font-size:14px;line-height:1.7;max-width:62ch;margin:0}
+  .chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:22px}
+  .chips span{
+    font-family:var(--font-mono);font-size:10px;letter-spacing:.06em;
+    padding:6px 10px;border-radius:4px;border:1px solid var(--line);
+    color:var(--dim);background:rgba(255,255,255,.02);
+  }
+
+  /* ============ RADAR ============ */
+  .radar-grid{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:46px;align-items:center;margin:34px auto 0;max-width:940px}
+  .radar-box{position:relative;display:grid;place-items:center;padding:10px}
+  .radar-box svg{width:100%;max-width:420px;height:auto}
+  .presets{display:flex;flex-direction:column;gap:8px}
+  .presets button{
+    all:unset;cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:14px;
+    padding:13px 15px;border-radius:7px;border:1px solid var(--line);
+    font-size:13px;color:var(--dim);background:rgba(255,255,255,.015);
+    transition:color var(--d-hover) var(--ease), border-color var(--d-hover) var(--ease), background var(--d-hover) var(--ease), transform var(--d-hover) var(--ease);
+  }
+  .presets button:hover{color:var(--txt);border-color:var(--line-strong);transform:translateX(3px)}
+  .presets button.on{color:#fff;border-color:rgba(96,165,250,.45);background:rgba(37,99,235,.14)}
+  .presets button i{font-family:var(--font-mono);font-size:9.5px;letter-spacing:.1em;color:var(--dim-2);font-style:normal}
+  .presets button.on i{color:var(--lime)}
+
+  /* ============ BUTTONS ============ */
+  .btn-row{display:flex;gap:12px;flex-wrap:wrap}
+  .btn{
+    all:unset;cursor:pointer;position:relative;overflow:hidden;
+    display:inline-flex;align-items:center;gap:10px;
+    padding:14px 22px;border-radius:7px;font-size:13px;font-weight:600;
+    transition:transform var(--d-view) var(--ease), background var(--d-hover) var(--ease), border-color var(--d-hover) var(--ease);
+  }
+  .btn.pull{transition:transform var(--d-feedback) linear, background var(--d-hover) var(--ease), border-color var(--d-hover) var(--ease)}
+  .btn .arrow{display:inline-block;transition:transform 420ms var(--ease)}
+  .btn:hover .arrow{transform:translateX(4px)}
+  .btn.primary{background:var(--blue);color:#fff;border:1px solid #3B82F6}
+  .btn.primary:hover{background:#2F74F5}
+  .btn.ghost{color:var(--txt);border:1px solid var(--line-strong);background:rgba(255,255,255,.02)}
+  .btn.ghost:hover{background:rgba(255,255,255,.05);border-color:rgba(96,165,250,.4)}
+  .btn::after{ /* sheen — chỉ transform */
+    content:"";position:absolute;inset:0;pointer-events:none;
+    background:linear-gradient(100deg,transparent 30%,rgba(255,255,255,.28) 50%,transparent 70%);
+    transform:translateX(-140%);
+  }
+  .btn:hover::after{transform:translateX(140%);transition:transform 820ms var(--ease)}
+
+  /* ============ FOOT ============ */
+  footer{border-top:1px solid var(--line);padding:30px 0 60px;color:var(--dim-2);font-family:var(--font-mono);font-size:10px;letter-spacing:.13em;text-transform:uppercase;display:flex;justify-content:space-between;gap:20px;flex-wrap:wrap}
+
+  /* ============ REVEAL ON SCROLL ============ */
+  .rv{opacity:0;transform:translateY(18px);filter:blur(6px);transition:opacity var(--d-reveal) var(--ease), transform var(--d-reveal) var(--ease), filter var(--d-reveal) var(--ease)}
+  .rv.in{opacity:1;transform:none;filter:none}
+  .rv.d1{transition-delay:70ms}
+  .rv.d2{transition-delay:140ms}
+
+  @media (max-width:900px){
+    .wrap{padding:0 20px}
+    .deck{grid-template-columns:1fr}
+    .radar-grid{grid-template-columns:1fr;gap:22px}
+    .nav{display:none}
+    .stat-row{flex-wrap:wrap}
+    .stat{flex:1 1 45%}
+    .stat + .stat{padding-left:0}
+    .stat + .stat::before{display:none}
+    section{padding:72px 0}
+  }
+  @media (max-width:780px){
+    .statusbar .row > div:last-child{display:none}
+    .stage-top{flex-wrap:wrap;gap:10px}
+    .chapter{width:100%}
+    .steps{margin-left:0;width:100%;flex-wrap:wrap}
+    .steps button{padding:6px 9px;font-size:11.5px}
+    .panel{padding:26px 20px 24px;min-height:0}
+  }
+  /* Chỉ áp khi KHÔNG ép motion bằng ?motion=1 (html.motion), nếu không thì
+     CSS giết transition trong khi JS vẫn chạy — đúng lý do phải có cờ này. */
+  @media (prefers-reduced-motion:reduce){
+    html:not(.motion) *{animation:none!important;transition-duration:.01ms!important}
+    html:not(.motion) .mask > span{transform:none;opacity:1}
+    html:not(.motion) .rv{opacity:1;transform:none;filter:none}
+  }
+</style>
+</head>
+<body>
+
+<div class="bg-layer bg-grid" id="bgGrid"></div>
+<div class="bg-layer bg-dots"></div>
+
+<div class="shutter" id="shutter">
+  <span></span><span></span><span></span><span></span><span></span><span></span>
+</div>
+
+<header class="topbar">
+  <div class="statusbar">
+    <div class="wrap row">
+      <div class="live"><i></i> Hệ thống: <b>Hoạt động chuẩn xác</b> · Cập nhật #74</div>
+      <div>300 Đại học · 204 Tổ hợp · Kiểm chứng độc lập · 01/12/2026</div>
+    </div>
+  </div>
+  <div class="wrap nav-row">
+    <div class="logo"><span class="nx">NX.</span> NEXORA <small>/ HƯỚNG NGHIỆP</small></div>
+    <nav class="nav" id="nav">
+      <div class="nav-pill" id="navPill"></div>
+      <button class="on" data-go="hero"><b>01</b>Cố vấn</button>
+      <button data-go="deck"><b>02</b>Chặng đường</button>
+      <button data-go="stage"><b>03</b>Chẩn đoán</button>
+      <button data-go="radar"><b>04</b>Mật mã</button>
+    </nav>
+    <button class="cta" id="replayTop">Tham vấn ngay →</button>
+  </div>
+</header>
+
+<main class="wrap">
+
+  <!-- HERO -->
+  <section class="hero" id="hero">
+    <div class="spec rv">01 · Hero — mask reveal · counter · vẽ path</div>
+    <div class="eyebrow rv"><i></i>Nền tảng hướng nghiệp · Root-to-Leaf</div>
+    <h1>
+      <span class="mask"><span style="--i:0">Chọn đúng ngành</span></span>
+      <span class="mask"><span style="--i:1">bằng <em>dữ liệu</em></span></span>
+      <span class="mask"><span style="--i:2" class="thin">không bằng cảm tính.</span></span>
+    </h1>
+    <p class="lede rv d1">Đối chiếu đồng thời ba trụ cột: năng lực điểm thật, học phí từng học kỳ và nhu cầu nhân lực 4–5 năm tới — trên 300 trường đã kiểm chứng.</p>
+    <div class="hero-actions rv d2">
+      <button class="btn primary magnetic"><span>Bắt đầu chẩn đoán</span><span class="arrow">→</span></button>
+      <button class="btn ghost magnetic"><span>Xem 5 bước chọn nghề</span><span class="arrow">→</span></button>
+    </div>
+
+    <div class="stat-row rv d2">
+      <div class="stat"><div class="n"><span class="count" data-to="300">0</span><small>trường</small></div><div class="k">Kiểm chứng đề án</div></div>
+      <div class="stat"><div class="n"><span class="count" data-to="204">0</span><small>tổ hợp</small></div><div class="k">Ánh xạ TT 06/2026</div></div>
+      <div class="stat verified"><div class="n"><span class="count" data-to="28">0</span><small>nguồn</small></div><div class="k">Pháp lý công khai</div></div>
+      <div class="stat"><div class="n">0<small>%</small></div><div class="k">Sai lệch dữ liệu</div></div>
+    </div>
+
+    <div class="signal">
+      <svg viewBox="0 0 1180 64" preserveAspectRatio="none">
+        <path id="signalPath" d="M0,52 L180,52 L210,14 L244,52 L420,52 L452,34 L486,52 L700,52 L736,20 L772,52 L980,52 L1012,40 L1046,52 L1180,52"
+              fill="none" stroke="#2563EB" stroke-width="1.5" stroke-linecap="square" opacity=".85"/>
+      </svg>
+    </div>
+  </section>
+
+  <!-- CARDS -->
+  <section id="deck">
+    <div class="spec rv">02 · Card deck — stagger 70ms · tilt ≤ 8° · spotlight</div>
+    <div class="deck" id="deckGrid">
+      <article class="card rv">
+        <div class="idx">LÁ BÀI 01 <span class="tag">O*NET</span></div>
+        <div class="icon">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M9 3h6a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z"/><path d="M9 8h6M9 12h6M9 16h4"/></svg>
+        </div>
+        <h3>60 câu Holland</h3>
+        <p>Khảo sát IPSF chuẩn quốc tế, đo chính xác 6 nhóm R-I-A-S-E-C trong 7 phút.</p>
+        <div class="go">Mở khảo sát <span>→</span></div>
+        <div class="rail"><i></i></div>
+      </article>
+
+      <article class="card rv d1">
+        <div class="idx">LÁ BÀI 02 <span class="tag">15 giây</span></div>
+        <div class="icon">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M13 2 4 14h6l-1 8 9-12h-6l1-8Z"/></svg>
+        </div>
+        <h3>Tự chỉnh 6 miền</h3>
+        <p>Kéo thanh điểm 0–100 hoặc nạp bộ mẫu STEM, Kinh doanh, Sáng tạo, Xã hội.</p>
+        <div class="go">Tự chỉnh <span>→</span></div>
+        <div class="rail"><i></i></div>
+      </article>
+
+      <article class="card rv d2">
+        <div class="idx">LÁ BÀI 03 <span class="tag">Tùy chọn</span></div>
+        <div class="icon">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="m5 4 10 8-10 8V4Z"/><path d="M19 4v16"/></svg>
+        </div>
+        <h3>Bỏ qua bước này</h3>
+        <p>Chuyển thẳng sang nhóm tính cách MBTI cùng sở thích và điểm yếu của bạn.</p>
+        <div class="go">Sang bước 2 <span>→</span></div>
+        <div class="rail"><i></i></div>
+      </article>
+    </div>
+  </section>
+
+  <!-- STAGE -->
+  <section id="stage">
+    <div class="spec rv">03 · Step flow — trượt có hướng · progress rail · chip stagger</div>
+    <div class="stage rv">
+      <div class="stage-top">
+        <div class="chapter">Cố vấn tuyển sinh · <b id="chapterNow">Bước 1 / 4</b></div>
+        <div class="steps" id="steps">
+          <button class="on" data-step="0">1. Holland</button>
+          <button data-step="1">2. Tính cách</button>
+          <button data-step="2">3. Điểm số</button>
+          <button data-step="3">4. Chẩn đoán</button>
+        </div>
+      </div>
+      <div class="progress"><i id="bar"></i></div>
+      <div class="panel" id="panel">
+        <h2 id="pTitle">Mật mã Holland (RIASEC)</h2>
+        <p id="pBody">Chọn một trong ba lá bài để xác định mật mã thiên hướng nghề nghiệp. Hệ thống sẽ giữ nguyên kết quả khi bạn chuyển bước, và chỉ chốt chẩn đoán ở bước cuối.</p>
+        <div class="chips" id="pChips"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- RADAR -->
+  <section id="radar">
+    <div class="spec rv">04 · Radar — trục tự vẽ · polygon morph 700ms · điểm nở theo stagger</div>
+    <div class="radar-grid">
+      <div class="radar-box rv">
+        <svg viewBox="0 0 340 320" id="radarSvg">
+          <defs>
+            <radialGradient id="fill" cx="50%" cy="50%" r="50%">
+              <stop offset="0%" stop-color="#2563EB" stop-opacity=".45"/>
+              <stop offset="100%" stop-color="#2563EB" stop-opacity=".08"/>
+            </radialGradient>
+          </defs>
+          <g id="rings" stroke="rgba(255,255,255,.07)" fill="none"></g>
+          <g id="axes" stroke="rgba(255,255,255,.13)" fill="none"></g>
+          <polygon id="shape" fill="url(#fill)" stroke="#60A5FA" stroke-width="1.6" points=""/>
+          <g id="dots"></g>
+          <g id="labels" font-family="'Roboto Mono',ui-monospace,monospace" font-size="9.5" fill="#5E6472" letter-spacing="1.4"></g>
+        </svg>
+      </div>
+      <div class="presets rv d1" id="presets">
+        <button class="on" data-key="stem">STEM / Kỹ thuật <i>I · R · C</i></button>
+        <button data-key="biz">Kinh doanh <i>E · C · S</i></button>
+        <button data-key="art">Sáng tạo <i>A · S · E</i></button>
+        <button data-key="social">Xã hội / Giáo dục <i>S · A · E</i></button>
+      </div>
+    </div>
+  </section>
+
+  <footer>
+    <div>NEXORA · Motion Lab · Prototype</div>
+    <div>Page transition: bấm “Tham vấn ngay” · Easing expo-out</div>
+  </footer>
+</main>
+
+<script>
+(function(){
+  "use strict";
+  const FORCE = new URLSearchParams(location.search).has("motion");
+  const RM = !FORCE && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  document.documentElement.classList.toggle("motion", FORCE);
+  const EASE = "cubic-bezier(.16,1,.3,1)";
+  const $ = (s,r=document)=>r.querySelector(s);
+  const $$ = (s,r=document)=>[...r.querySelectorAll(s)];
+
+  /* ---------- 1. Shutter: chỉ chạy khi đổi route (CTA) ---------- */
+  const shutter = $("#shutter"), bars = $$("#shutter span");
+  function playShutter(){
+    if(RM) return;
+    clearTimeout(playShutter._t);
+    shutter.classList.add("play");
+    bars.forEach(b=>{ b.style.transition="none"; b.style.transform="scaleY(1)"; });
+    requestAnimationFrame(()=>{
+      bars.forEach((b,i)=>{
+        b.style.transition = `transform 760ms ${EASE} ${i*45}ms`;
+        b.style.transform = "scaleY(0)";
+      });
+    });
+    playShutter._t = setTimeout(()=>shutter.classList.remove("play"), 1080);
+  }
+
+  /* ---------- 2. Backdrop parallax (≤ 12px, một lớp duy nhất) ---------- */
+  const bgGrid = $("#bgGrid");
+  addEventListener("mousemove",(e)=>{
+    if(RM) return;
+    const nx = e.clientX/innerWidth - .5, ny = e.clientY/innerHeight - .5;
+    bgGrid.style.transform = `translate3d(${nx*-12}px,${ny*-12}px,0)`;
+  },{passive:true});
+
+  /* ---------- 3. Reveal on scroll ---------- */
+  const io = new IntersectionObserver((entries)=>{
+    entries.forEach(en=>{
+      if(en.isIntersecting){ en.target.classList.add("in"); io.unobserve(en.target); }
+    });
+  },{threshold:.15, rootMargin:"0px 0px -8% 0px"});
+  $$(".rv").forEach(el=>io.observe(el));
+
+  /* ---------- 4. Counter ---------- */
+  function countAll(){
+    $$(".count").forEach(el=>{
+      const to = +el.dataset.to;
+      if(RM){ el.textContent = to; return; }
+      const start = performance.now(), dur = 1150;
+      function tick(t){
+        const p = Math.min(1,(t-start)/dur);
+        el.textContent = Math.round(to * (1 - Math.pow(1-p,3)));
+        if(p<1) requestAnimationFrame(tick);
+      }
+      requestAnimationFrame(tick);
+    });
+  }
+
+  /* ---------- 5. Hero: mask reveal + path draw ---------- */
+  function intro(){
+    document.body.classList.add("intro-in");
+    if(!RM){
+      const path = $("#signalPath"), len = path.getTotalLength();
+      path.style.strokeDasharray = len;
+      path.style.strokeDashoffset = len;
+      path.style.transition = `stroke-dashoffset 1600ms ${EASE} 380ms`;
+      requestAnimationFrame(()=>{ path.style.strokeDashoffset = 0; });
+    }
+    setTimeout(countAll, 320);
+  }
+
+  /* ---------- 6. Nav pill: FLIP, chỉ animate transform ---------- */
+  const nav = $("#nav"), pill = $("#navPill");
+  let pillX = 0, pillW = 0;
+  function movePill(btn, instant){
+    if(!btn || !nav.offsetWidth) return false;   /* chưa layout xong → đo được 0 */
+    const nr = nav.getBoundingClientRect(), br = btn.getBoundingClientRect();
+    const x = br.left - nr.left, w = br.width;
+    if(!w) return false;
+    const fromX = pillX, fromW = pillW || w;
+    pillX = x; pillW = w;
+    pill.style.transition = "none";
+    pill.style.width = w + "px";
+    if(RM || instant){
+      pill.style.transform = `translateX(${x}px) scaleX(1)`;
+      return true;
+    }
+    pill.style.transform = `translateX(${fromX}px) scaleX(${fromW/w})`;
+    requestAnimationFrame(()=>{
+      pill.style.transition = `transform 460ms ${EASE}`;
+      pill.style.transform = `translateX(${x}px) scaleX(1)`;
+    });
+    return true;
+  }
+  /* Font/nav có thể chưa sẵn sàng ở lần đo đầu (hoặc nav đang display:none ở mobile) */
+  function syncPill(){
+    if(movePill(activeNavBtn(), true)) return true;
+    let n = 0;
+    const id = setInterval(()=>{ if(movePill(activeNavBtn(), true) || ++n > 40) clearInterval(id); }, 100);
+  }
+  function activeNavBtn(){ return $("#nav button.on"); }
+  function selectNav(btn){
+    $$("#nav button").forEach(b=>b.classList.toggle("on", b===btn));
+    movePill(btn);
+  }
+  nav.addEventListener("click",(e)=>{
+    const btn = e.target.closest("button[data-go]"); if(!btn) return;
+    selectNav(btn);
+    const target = document.getElementById(btn.dataset.go);
+    if(target) target.scrollIntoView({behavior: RM ? "auto" : "smooth", block:"start"});
+  });
+
+  /* scroll spy */
+  const spy = new IntersectionObserver((entries)=>{
+    entries.forEach(en=>{
+      if(!en.isIntersecting) return;
+      const btn = $(`#nav button[data-go="${en.target.id}"]`);
+      if(!btn || btn.classList.contains("on")) return;
+      selectNav(btn);
+    });
+  },{rootMargin:"-45% 0px -50% 0px", threshold:0});
+  ["hero","deck","stage","radar"].forEach(id=>{
+    const el = document.getElementById(id); if(el) spy.observe(el);
+  });
+
+  /* ---------- 7. Card: tilt + spotlight ---------- */
+  $$(".card").forEach(card=>{
+    card.addEventListener("mouseenter",()=>{ if(!RM) card.classList.add("tilt"); });
+    card.addEventListener("mousemove",(e)=>{
+      const r = card.getBoundingClientRect();
+      const px = (e.clientX-r.left)/r.width - .5, py = (e.clientY-r.top)/r.height - .5;
+      card.style.setProperty("--mx", ((px+.5)*100)+"%");
+      card.style.setProperty("--my", ((py+.5)*100)+"%");
+      if(RM) return;
+      card.style.transform = `perspective(900px) rotateX(${(-py*8).toFixed(2)}deg) rotateY(${(px*10).toFixed(2)}deg) translateY(-6px)`;
+    });
+    card.addEventListener("mouseleave",()=>{
+      card.classList.remove("tilt");
+      card.style.transform = "";
+    });
+  });
+
+  /* ---------- 8. Step flow ---------- */
+  const STEPS = [
+    {t:"Mật mã Holland (RIASEC)", b:"Chọn một trong ba lá bài để xác định mật mã thiên hướng nghề nghiệp. Hệ thống giữ nguyên kết quả khi bạn chuyển bước và chỉ chốt chẩn đoán ở bước cuối.", c:["O*NET IPSF","6 nhóm R-I-A-S-E-C","Điểm 0–100"]},
+    {t:"Tính cách & Sở thích", b:"Xác định nhóm MBTI và các môn bạn muốn tránh. Đây là bộ lọc âm — nó loại bỏ ngành mà điểm số có thể đạt nhưng bạn sẽ bỏ giữa chừng.", c:["MBTI","Môn muốn tránh","Điểm yếu"]},
+    {t:"Điểm số thực tế", b:"Nhập điểm THPT, học bạ 6 học kỳ và chứng chỉ ngoại ngữ. Hệ thống tự áp công thức FML_01–FML_22 theo Thông tư 06/2026.", c:["Thang 30","Thang 40","Thang 100"]},
+    {t:"Chẩn đoán & 3 tầng nguyện vọng", b:"Kết quả chia thành Mơ ước, Vừa sức, An toàn — kèm học phí từng học kỳ và rủi ro tự động hóa của nghề trong 5 năm tới.", c:["Dream","Target","Safe"]},
+  ];
+  let current = 0;
+  const panel = $("#panel"), stepsEl = $("#steps"), bar = $("#bar"), chapterNow = $("#chapterNow");
+
+  function renderStep(i, dir, animate){
+    const s = STEPS[i];
+    $("#pTitle").textContent = s.t;
+    $("#pBody").textContent = s.b;
+    $("#pChips").innerHTML = s.c.map(x=>`<span>${x}</span>`).join("");
+    chapterNow.textContent = `Bước ${i+1} / 4`;
+    bar.style.transform = `scaleX(${(i+1)/4})`;
+    if(!animate || RM) return;
+    panel.animate(
+      [{opacity:0, transform:`translateX(${dir>0?22:-22}px)`, filter:"blur(6px)"},
+       {opacity:1, transform:"translateX(0)", filter:"blur(0)"}],
+      {duration:460, easing:EASE, fill:"both"}
+    );
+    $$("#pChips span").forEach((el,k)=>{
+      el.animate([{opacity:0,transform:"translateY(6px)"},{opacity:1,transform:"none"}],
+        {duration:420, delay:80+k*55, easing:EASE, fill:"backwards"});
+    });
+  }
+  stepsEl.addEventListener("click",(e)=>{
+    const btn = e.target.closest("button[data-step]"); if(!btn) return;
+    const i = +btn.dataset.step; if(i===current) return;
+    const dir = i>current ? 1 : -1;
+    current = i;
+    $$("#steps button").forEach(b=>b.classList.toggle("on", +b.dataset.step===i));
+    renderStep(i, dir, true);
+  });
+
+  /* ---------- 9. Radar ---------- */
+  const CX=170, CY=152, R=104, N=6;
+  const ORDER=["R","I","A","S","E","C"];
+  const DATA={
+    stem:[72,94,38,44,58,70],
+    biz:[40,62,34,58,92,78],
+    art:[30,48,96,70,62,40],
+    social:[36,52,66,95,58,48],
+  };
+  let values=[...DATA.stem];
+  const SVGNS="http://www.w3.org/2000/svg";
+  const angle=i=>(-Math.PI/2)+i*(Math.PI*2/N);
+  const pt=(i,v)=>[CX+Math.cos(angle(i))*R*(v/100), CY+Math.sin(angle(i))*R*(v/100)];
+  const ringsEl=$("#rings"), axesEl=$("#axes"), labelsEl=$("#labels"), shape=$("#shape"), dotsEl=$("#dots"), radarSvg=$("#radarSvg");
+
+  [.25,.5,.75,1].forEach(k=>{
+    const p=document.createElementNS(SVGNS,"polygon");
+    p.setAttribute("points", ORDER.map((_,i)=>[CX+Math.cos(angle(i))*R*k, CY+Math.sin(angle(i))*R*k].join(",")).join(" "));
+    if(k===1) p.setAttribute("stroke","rgba(255,255,255,.16)");
+    ringsEl.appendChild(p);
+  });
+
+  const axisPaths=[];
+  ORDER.forEach((k,i)=>{
+    const x=CX+Math.cos(angle(i))*R, y=CY+Math.sin(angle(i))*R;
+    const line=document.createElementNS(SVGNS,"line");
+    line.setAttribute("x1",CX); line.setAttribute("y1",CY);
+    line.setAttribute("x2",x);  line.setAttribute("y2",y);
+    axesEl.appendChild(line); axisPaths.push(line);
+
+    const t=document.createElementNS(SVGNS,"text");
+    t.setAttribute("x", CX+Math.cos(angle(i))*(R+24));
+    t.setAttribute("y", CY+Math.sin(angle(i))*(R+24));
+    t.setAttribute("text-anchor","middle"); t.setAttribute("dominant-baseline","middle");
+    t.textContent=k;
+    labelsEl.appendChild(t);
+  });
+
+  function draw(vals, pop){
+    shape.setAttribute("points", vals.map((v,i)=>pt(i,v).join(",")).join(" "));
+    dotsEl.innerHTML="";
+    const top=Math.max(...vals);
+    vals.forEach((v,i)=>{
+      const [x,y]=pt(i,v);
+      const c=document.createElementNS(SVGNS,"circle");
+      c.setAttribute("cx",x); c.setAttribute("cy",y); c.setAttribute("r",2.6);
+      c.setAttribute("fill", v===top ? "#C6F135" : "#60A5FA");
+      dotsEl.appendChild(c);
+      if(pop && !RM){
+        c.animate([{opacity:0,r:0},{opacity:1,r:3.4},{opacity:1,r:2.6}],
+          {duration:520, delay:120+i*60, easing:EASE, fill:"backwards"});
+      }
+    });
+  }
+
+  /* morph bằng in-out, xấp xỉ ease.morph của spec */
+  const easeMorph = p => p<.5 ? 2*p*p : 1-Math.pow(-2*p+2,2)/2;
+  function morphTo(target){
+    if(RM){ values=[...target]; draw(values,false); return; }
+    const from=[...values], t0=performance.now(), dur=700;
+    function step(t){
+      const p=Math.min(1,(t-t0)/dur), e=easeMorph(p);
+      values=from.map((f,i)=>f+(target[i]-f)*e);
+      draw(values,false);
+      if(p<1) requestAnimationFrame(step);
+      else { values=[...target]; draw(values,true); }
+    }
+    requestAnimationFrame(step);
+  }
+
+  $("#presets").addEventListener("click",(e)=>{
+    const btn=e.target.closest("button[data-key]"); if(!btn) return;
+    $$("#presets button").forEach(b=>b.classList.toggle("on", b===btn));
+    morphTo(DATA[btn.dataset.key]);
+  });
+
+  const rio=new IntersectionObserver((en)=>{
+    if(!en[0].isIntersecting) return;
+    rio.disconnect();
+    if(RM){ draw(values,false); return; }
+    axisPaths.forEach((l,i)=>{
+      const len=Math.hypot(+l.getAttribute("x2")-CX, +l.getAttribute("y2")-CY);
+      l.style.strokeDasharray=len;
+      l.style.strokeDashoffset=len;
+      l.style.transition=`stroke-dashoffset 620ms ${EASE} ${i*70}ms`;
+      requestAnimationFrame(()=>{ l.style.strokeDashoffset="0"; });
+    });
+    shape.style.opacity="0";
+    shape.style.transform="scale(.86)";
+    shape.style.transformOrigin=CX+"px "+CY+"px";
+    shape.style.transition=`opacity 500ms ${EASE} 320ms, transform 900ms ${EASE} 320ms`;
+    requestAnimationFrame(()=>{ shape.style.opacity="1"; shape.style.transform="scale(1)"; });
+    $$("#labels text").forEach((t,i)=>{
+      t.style.opacity="0";
+      t.style.transition=`opacity 400ms ${EASE} ${300+i*50}ms`;
+      requestAnimationFrame(()=>{ t.style.opacity="1"; });
+    });
+    setTimeout(()=>draw(values,true), 900);
+  },{threshold:.3});
+  draw(values,false);
+  rio.observe(radarSvg);
+
+  /* ---------- 10. Magnetic buttons ---------- */
+  $$(".magnetic").forEach(el=>{
+    el.addEventListener("mouseenter",()=>{ if(!RM) el.classList.add("pull"); });
+    el.addEventListener("mousemove",(e)=>{
+      if(RM) return;
+      const r=el.getBoundingClientRect();
+      const dx=(e.clientX-(r.left+r.width/2))/r.width;
+      const dy=(e.clientY-(r.top+r.height/2))/r.height;
+      el.style.transform=`translate(${(dx*7).toFixed(1)}px,${(dy*5).toFixed(1)}px)`;
+    });
+    el.addEventListener("mouseleave",()=>{
+      el.classList.remove("pull");
+      el.style.transform="";
+    });
+  });
+
+  /* ---------- 11. Boot ---------- */
+  $("#replayTop").addEventListener("click", playShutter);
+  if(RM) shutter.style.display="none";
+  renderStep(0, 1, false);
+  setTimeout(intro, 60);
+  syncPill();
+  document.fonts.ready.then(syncPill);
+  addEventListener("resize", syncPill);
+})();
+</script>
+</body>
+</html>
